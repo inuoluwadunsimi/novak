@@ -4,17 +4,12 @@ import {
   IsNumber,
   IsOptional,
   IsPositive,
+  IsUUID,
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class FundWalletDto {
-  @ApiProperty({
-    description: 'Asset UUID to fund',
-    example: '550e8400-e29b-41d4-a716-446655440000',
-    type: String,
-  })
-  @IsString({ message: 'Asset ID must be a string' })
-  @IsNotEmpty({ message: 'Asset ID is required' })
+
   assetId: string;
 
   @ApiProperty({
@@ -45,4 +40,15 @@ export class FundWalletDto {
   })
   @IsOptional()
   metadata?: Record<string, any>;
+
+  @ApiProperty({
+    description:
+      'Idempotency key to prevent duplicate transactions (optional but recommended)',
+    example: 'idm_550e8400-e29b-41d4-a716-446655440000',
+    required: false,
+    type: String,
+  })
+  @IsString({ message: 'Idempotency key must be a string' })
+  @IsOptional()
+  idempotencyKey?: string;
 }

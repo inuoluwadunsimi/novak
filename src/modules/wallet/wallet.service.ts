@@ -14,11 +14,11 @@ import {
   EntryType,
 } from './enums/wallet.enums';
 import { randomUUID } from 'crypto';
+import { dollarsToCents, centsToDollars } from './utils/currency.utils';
 
 @Injectable()
 export class WalletService {
   constructor(private readonly walletRepository: WalletRepository) {}
-
 
   /**
    * Create a new wallet (this creates a new asset and initializes a ledger entry))
@@ -65,15 +65,53 @@ export class WalletService {
     };
   }
 
-
   /**
    * Fund a wallet (creates credit transaction and ledger entry)
    * this assumes no external provider api is called to  perform the wallet funding
-   * @param fundWalletDto - Contains assetId, amount, description, metadata
+   * @param fundWalletDto - Contains assetId, amount (in dollars), description, metadata
    * @returns The created transaction and updated ledger entry
    */
   fundWallet(fundWalletDto: FundWalletDto) {
-    const { assetId, amount, description, metadata } = fundWalletDto;
+    const { assetId, amount, description, metadata, idempotencyKey } =
+      fundWalletDto;
+
+    // Convert amount from dollars to cents for storage
+    const amountInCents = dollarsToCents(amount);
+
+
+    // Idempotency check: if idempotency key is provided, check for existing transaction
+    if (idempotencyKey) {
+      const existingTransaction =
+        this.walletRepository.findTransactionByReference(idempotencyKey);
+      if (existingTransaction) {
+        // Return the existing transaction result instead of creating a duplicate
+        const existingLedger = this.walletRepository.findLedgersByTransactionId(
+          existingTransaction.id
+        )[0];
+
+        const previousBalanceInCents = existingLedger
+          ? existingLedger.availableBalance - existingLedger.availableDelta
+          : 0;
+
+        return {
+          transaction: {
+            ...existingTransaction,
+            amount: centsToDollars(existingTransaction.amount), // Convert back to dollars for response
+          },
+          ledger: {
+            ...existingLedger,
+            availableBalance: centsToDollars(existingLedger.availableBalance),
+            pendingBalance: centsToDollars(existingLedger.pendingBalance),
+            availableDelta: centsToDollars(existingLedger.availableDelta),
+            pendingDelta: centsToDollars(existingLedger.pendingDelta),
+          },
+          previousBalance: centsToDollars(previousBalanceInCents),
+          newBalance: centsToDollars(existingLedger?.availableBalance || 0),
+          message: `Wallet funded successfully with $${amount} (idempotent response)`,
+          isIdempotent: true,
+        };
+      }
+    }
 
     // Verify asset exists
     const asset = this.walletRepository.findAssetById(assetId);
@@ -92,58 +130,131 @@ export class WalletService {
      * until the provider confirms the transaction is completed.
      * soon as the provider confirms the transaction is completed,
      * the available balance is updated
-      **/
+     **/
 
-    // Get current balances
+    // Get current balances (stored in cents)
     const currentBalances = this.walletRepository.getCurrentBalances(assetId);
     const currentAvailableBalance = currentBalances?.availableBalance || 0;
     const currentPendingBalance = currentBalances?.pendingBalance || 0;
 
-    // Create the transaction reference
-    const transactionReference = `FND-${randomUUID().slice(0, 8).toUpperCase()}`;
+    // Create the transaction reference - use idempotency key if provided
+    const transactionReference =
+      idempotencyKey || `FND-${randomUUID().slice(0, 8).toUpperCase()}`;
 
-    // Create credit transaction
+    // Create credit transaction (amount stored in cents)
     const transaction = this.walletRepository.createTransaction({
       assetId,
       transactionStatus: TransactionStatus.COMPLETED,
       date: new Date(),
-      amount,
+      amount: amountInCents, // Store in cents
       metadata: metadata || {},
       transactionReference,
       clerkType: ClerkType.CREDIT,
       description: description || 'Wallet funding',
-      entryType: EntryType.TRANSFER,
+      entryType: EntryType.FUNDING,
     });
 
-    // Create new ledger entry with updated balances
+    // Create new ledger entry with updated balances (stored in cents)
     const newLedger = this.walletRepository.createLedger({
       assetId,
       clerkType: ClerkType.CREDIT,
       transactionId: transaction.id,
       pendingBalance: currentPendingBalance,
-      availableBalance: currentAvailableBalance + amount,
+      availableBalance: currentAvailableBalance + amountInCents,
       pendingDelta: 0,
-      availableDelta: amount,
+      availableDelta: amountInCents,
     });
 
     return {
-      transaction,
-      ledger: newLedger,
-      previousBalance: currentAvailableBalance,
-      newBalance: currentAvailableBalance + amount,
-      message: `Wallet funded successfully with ${amount}`,
+      transaction: {
+        ...transaction,
+        amount: centsToDollars(transaction.amount), // Convert back to dollars for response
+      },
+      ledger: {
+        ...newLedger,
+        availableBalance: centsToDollars(newLedger.availableBalance),
+        pendingBalance: centsToDollars(newLedger.pendingBalance),
+        availableDelta: centsToDollars(newLedger.availableDelta),
+        pendingDelta: centsToDollars(newLedger.pendingDelta),
+      },
+      previousBalance: centsToDollars(currentAvailableBalance),
+      newBalance: centsToDollars(currentAvailableBalance + amountInCents),
+      message: `Wallet funded successfully with $${amount}`,
+      isIdempotent: false,
     };
   }
-
 
   /**
    * Transfer funds between wallets
    * this assumes no external provider api is called to perform the transfer
-   * @param transferFundsDto - Contains fromAssetId, toAssetId, amount, description
+   * @param transferFundsDto - Contains fromAssetId, toAssetId, amount (in dollars), description
    * @returns Details of both debit and credit transactions
    */
   transferFunds(transferFundsDto: TransferFundsDto) {
-    const { fromAssetId, toAssetId, amount, description } = transferFundsDto;
+    const { fromAssetId, toAssetId, amount, description, idempotencyKey } =
+      transferFundsDto;
+
+    // Convert amount from dollars to cents for storage
+    const amountInCents = dollarsToCents(amount);
+
+    // Idempotency check: if idempotency key is provided, check for existing transaction
+    if (idempotencyKey) {
+      const existingTransaction =
+        this.walletRepository.findTransactionByReference(idempotencyKey);
+      if (existingTransaction) {
+        // Find both related transactions (debit and credit) using the same reference
+        const allTransactionsWithRef = this.walletRepository
+          .findAllTransactions()
+          .filter((t) => t.transactionReference === idempotencyKey);
+
+        const debitTx = allTransactionsWithRef.find(
+          (t) => t.clerkType === ClerkType.DEBIT
+        );
+        const creditTx = allTransactionsWithRef.find(
+          (t) => t.clerkType === ClerkType.CREDIT
+        );
+
+        if (debitTx && creditTx) {
+          const debitLedger = this.walletRepository.findLedgersByTransactionId(
+            debitTx.id
+          )[0];
+          const creditLedger = this.walletRepository.findLedgersByTransactionId(
+            creditTx.id
+          )[0];
+
+          const senderAsset = this.walletRepository.findAssetById(
+            debitTx.assetId
+          );
+          const receiverAsset = this.walletRepository.findAssetById(
+            creditTx.assetId
+          );
+
+          return {
+            transactionReference: idempotencyKey,
+            assetId: debitTx.assetId,
+            userId: senderAsset.userId,
+            transaction: {
+              ...debitTx,
+              amount: centsToDollars(debitTx.amount),
+            },
+            ledger: {
+              ...debitLedger,
+              availableBalance: centsToDollars(debitLedger.availableBalance),
+              pendingBalance: centsToDollars(debitLedger.pendingBalance),
+              availableDelta: centsToDollars(debitLedger.availableDelta),
+              pendingDelta: centsToDollars(debitLedger.pendingDelta),
+            },
+            previousBalance: centsToDollars(
+              debitLedger.availableBalance - debitLedger.availableDelta
+            ),
+            newBalance: centsToDollars(debitLedger.availableBalance),
+            amount,
+            message: `Successfully transferred $${amount} ${senderAsset.symbol} (idempotent response)`,
+            isIdempotent: true,
+          };
+        }
+      }
+    }
 
     // Validate that sender and receiver are different
     if (fromAssetId === toAssetId) {
@@ -186,36 +297,37 @@ export class WalletService {
       );
     }
 
-    // Get sender's current balance
+    // Get sender's current balance (stored in cents)
     const senderBalances =
       this.walletRepository.getCurrentBalances(fromAssetId);
     const senderAvailableBalance = senderBalances?.availableBalance || 0;
     const senderPendingBalance = senderBalances?.pendingBalance || 0;
 
-    // Validate sufficient balance
-    if (senderAvailableBalance < amount) {
+    // Validate sufficient balance (compare in cents)
+    if (senderAvailableBalance < amountInCents) {
       throw new BadRequestException(
-        `Insufficient balance. Available: ${senderAvailableBalance}, Required: ${amount}`
+        `Insufficient balance. Available: $${centsToDollars(senderAvailableBalance)}, Required: $${amount}`
       );
     }
 
-    // Get receiver's current balance
+    // Get receiver's current balance (stored in cents)
     const receiverBalances =
       this.walletRepository.getCurrentBalances(toAssetId);
     const receiverAvailableBalance = receiverBalances?.availableBalance || 0;
     const receiverPendingBalance = receiverBalances?.pendingBalance || 0;
 
-    // Create shared transaction reference
-    const transactionReference = `TRF-${randomUUID().slice(0, 8).toUpperCase()}`;
+    // Create shared transaction reference - use idempotency key if provided
+    const transactionReference =
+      idempotencyKey || `TRF-${randomUUID().slice(0, 8).toUpperCase()}`;
     const transferDescription =
       description || `Transfer from ${fromAsset.userId} to ${toAsset.userId}`;
 
-    // Create DEBIT transaction for sender
+    // Create DEBIT transaction for sender (amount stored in cents)
     const debitTransaction = this.walletRepository.createTransaction({
       assetId: fromAssetId,
       transactionStatus: TransactionStatus.COMPLETED,
       date: new Date(),
-      amount,
+      amount: amountInCents,
       metadata: {
         transferType: 'outgoing',
         counterpartyAssetId: toAssetId,
@@ -227,23 +339,23 @@ export class WalletService {
       entryType: EntryType.TRANSFER,
     });
 
-    // Create debit ledger entry for sender (decrease balance)
+    // Create debit ledger entry for sender (decrease balance, stored in cents)
     const debitLedger = this.walletRepository.createLedger({
       assetId: fromAssetId,
       clerkType: ClerkType.DEBIT,
       transactionId: debitTransaction.id,
       pendingBalance: senderPendingBalance,
-      availableBalance: senderAvailableBalance - amount,
+      availableBalance: senderAvailableBalance - amountInCents,
       pendingDelta: 0,
-      availableDelta: -amount,
+      availableDelta: -amountInCents,
     });
 
-    // Create CREDIT transaction for receiver
+    // Create CREDIT transaction for receiver (amount stored in cents)
     const creditTransaction = this.walletRepository.createTransaction({
       assetId: toAssetId,
       transactionStatus: TransactionStatus.COMPLETED,
       date: new Date(),
-      amount,
+      amount: amountInCents,
       metadata: {
         transferType: 'incoming',
         counterpartyAssetId: fromAssetId,
@@ -255,45 +367,44 @@ export class WalletService {
       entryType: EntryType.TRANSFER,
     });
 
-    // Create credit ledger entry for receiver (increase balance)
+    // Create credit ledger entry for receiver (increase balance, stored in cents)
     const creditLedger = this.walletRepository.createLedger({
       assetId: toAssetId,
       clerkType: ClerkType.CREDIT,
       transactionId: creditTransaction.id,
       pendingBalance: receiverPendingBalance,
-      availableBalance: receiverAvailableBalance + amount,
+      availableBalance: receiverAvailableBalance + amountInCents,
       pendingDelta: 0,
-      availableDelta: amount,
+      availableDelta: amountInCents,
     });
 
     return {
       transactionReference,
-      sender: {
-        assetId: fromAssetId,
-        userId: fromAsset.userId,
-        transaction: debitTransaction,
-        ledger: debitLedger,
-        previousBalance: senderAvailableBalance,
-        newBalance: senderAvailableBalance - amount,
+      assetId: fromAssetId,
+      userId: fromAsset.userId,
+      transaction: {
+        ...debitTransaction,
+        amount: centsToDollars(debitTransaction.amount), // Convert back to dollars
       },
-      receiver: {
-        assetId: toAssetId,
-        userId: toAsset.userId,
-        transaction: creditTransaction,
-        ledger: creditLedger,
-        previousBalance: receiverAvailableBalance,
-        newBalance: receiverAvailableBalance + amount,
+      ledger: {
+        ...debitLedger,
+        availableBalance: centsToDollars(debitLedger.availableBalance),
+        pendingBalance: centsToDollars(debitLedger.pendingBalance),
+        availableDelta: centsToDollars(debitLedger.availableDelta),
+        pendingDelta: centsToDollars(debitLedger.pendingDelta),
       },
+      previousBalance: centsToDollars(senderAvailableBalance),
+      newBalance: centsToDollars(senderAvailableBalance - amountInCents),
       amount,
-      message: `Successfully transferred ${amount} ${fromAsset.symbol}`,
+      message: `Successfully transferred $${amount} ${fromAsset.symbol}`,
+      isIdempotent: false,
     };
   }
-
 
   /**
    * Get comprehensive wallet details including balance and transaction history
    * @param assetId - The wallet/asset ID
-   * @returns Complete wallet information with transactions
+   * @returns Complete wallet information with transactions (balances in dollars)
    */
   getWalletDetails(assetId: string) {
     // Get asset information
@@ -302,26 +413,29 @@ export class WalletService {
       throw new NotFoundException(`Wallet with ID ${assetId} not found`);
     }
 
-    // Get current balances from the latest ledger entry
+    // Get current balances from the latest ledger entry (stored in cents)
     const balances = this.walletRepository.getCurrentBalances(assetId);
-    const availableBalance = balances?.availableBalance || 0;
-    const pendingBalance = balances?.pendingBalance || 0;
+    const availableBalanceInCents = balances?.availableBalance || 0;
+    const pendingBalanceInCents = balances?.pendingBalance || 0;
 
     // Get transaction history
     const transactions =
       this.walletRepository.findTransactionsByAssetId(assetId);
 
-    // Sort transactions by date (most recent first)
-    const sortedTransactions = transactions.sort(
-      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-    );
+    // Sort transactions by date (most recent first) and convert amounts to dollars
+    const sortedTransactions = transactions
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      .map((tx) => ({
+        ...tx,
+        amount: centsToDollars(tx.amount), // Convert to dollars
+      }));
 
     return {
       id: asset.id,
       userId: asset.userId,
       symbol: asset.symbol,
-      availableBalance,
-      pendingBalance,
+      availableBalance: centsToDollars(availableBalanceInCents), // Convert to dollars
+      pendingBalance: centsToDollars(pendingBalanceInCents), // Convert to dollars
       withdrawalActivity: asset.withdrawalActivity,
       depositActivity: asset.depositActivity,
       createdAt: asset.createdAt,
@@ -331,14 +445,47 @@ export class WalletService {
     };
   }
 
-
-
-
   getAssetLedgerHistory(assetId: string) {
-    return this.walletRepository.getAssetLedgerHistory(assetId);
+    const ledgerHistory = this.walletRepository.getAssetLedgerHistory(assetId);
+    // Convert ledger balances from cents to dollars
+    return ledgerHistory.map((ledger) => ({
+      ...ledger,
+      availableBalance: centsToDollars(ledger.availableBalance),
+      pendingBalance: centsToDollars(ledger.pendingBalance),
+      availableDelta: centsToDollars(ledger.availableDelta),
+      pendingDelta: centsToDollars(ledger.pendingDelta),
+    }));
   }
 
   getAssetBalances(assetId: string) {
-    return this.walletRepository.getCurrentBalances(assetId);
+    const balances = this.walletRepository.getCurrentBalances(assetId);
+    if (!balances) {
+      return null;
+    }
+    // Convert balances from cents to dollars
+    return {
+      availableBalance: centsToDollars(balances.availableBalance),
+      pendingBalance: centsToDollars(balances.pendingBalance),
+    };
+  }
+
+  /**
+   * Get all assets/wallets for a user
+   */
+  getUserAssets(userId: string) {
+    return this.walletRepository.findAssetsByUserId(userId);
+  }
+
+  /**
+   * Get all transactions for an asset (amounts in dollars)
+   */
+  getAssetTransactions(assetId: string) {
+    const transactions =
+      this.walletRepository.findTransactionsByAssetId(assetId);
+    // Convert transaction amounts from cents to dollars
+    return transactions.map((tx) => ({
+      ...tx,
+      amount: centsToDollars(tx.amount),
+    }));
   }
 }

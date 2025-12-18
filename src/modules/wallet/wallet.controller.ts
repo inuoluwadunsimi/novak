@@ -62,7 +62,7 @@ export class WalletController {
     return this.walletService.createWallet(createWalletDto);
   }
 
-  @Post('fund')
+  @Post(':walletId/fund')
   @ApiOperation({
     summary: 'Fund a wallet',
     description:
@@ -114,11 +114,11 @@ export class WalletController {
     status: 404,
     description: 'Asset not found',
   })
-  fundWallet(@Body() fundWalletDto: FundWalletDto) {
-    return this.walletService.fundWallet(fundWalletDto);
+  fundWallet(@Body() fundWalletDto: FundWalletDto, @Param('walletId') walletId: string) {
+    return this.walletService.fundWallet({...fundWalletDto, assetId: walletId});
   }
 
-  @Post('transfer')
+  @Post(':assetId/transfer')
   @ApiOperation({
     summary: 'Transfer funds between wallets',
     description:
@@ -170,7 +170,7 @@ export class WalletController {
           newBalance: 150,
         },
         amount: 50,
-        message: 'Successfully transferred 50 BTC',
+        message: 'Successfully transferred 50 USD',
       },
     },
   })
@@ -183,8 +183,8 @@ export class WalletController {
     status: 404,
     description: 'Sender or receiver asset not found',
   })
-  transferFunds(@Body() transferFundsDto: TransferFundsDto) {
-    return this.walletService.transferFunds(transferFundsDto);
+  transferFunds(@Body() transferFundsDto: TransferFundsDto , @Param('assetId') assetId: string) {
+    return this.walletService.transferFunds({...transferFundsDto, fromAssetId: assetId});
   }
 
   @Get(':assetId/details')
@@ -308,7 +308,7 @@ export class WalletController {
     return this.walletService.getAssetBalances(assetId);
   }
 
-  @Get('asset/:assetId/transactions')
+  @Get(':assetId/transactions')
   @ApiOperation({
     summary: 'Get asset transactions',
     description: 'Retrieve all transactions for a specific asset',
