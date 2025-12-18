@@ -109,15 +109,7 @@ novacrust/
 │   ├── app.controller.ts                # Root controller
 │   ├── app.service.ts                   # Root service
 │   └── modules/
-│       ├── users/                       # User management module
-│       │   ├── users.module.ts
-│       │   ├── users.controller.ts
-│       │   ├── users.service.ts
-│       │   ├── dto/
-│       │   │   ├── create-user.dto.ts
-│       │   │   └── update-user.dto.ts
-│       │   └── entities/
-│       │       └── user.entity.ts
+│       
 │       └── wallet/                      # Wallet management module
 │           ├── wallet.module.ts
 │           ├── wallet.controller.ts
@@ -141,14 +133,11 @@ novacrust/
 │           │   └── wallet.repository.ts
 │           └── utils/
 │               └── currency.utils.ts    # Cents/dollars conversion
-├── test/                                # E2E tests
 ├── package.json
 ├── tsconfig.json
 ├── nest-cli.json
-├── README.md                            # This file
-├── API_ENDPOINTS.md                     # API documentation
-└── CURRENCY_STORAGE.md                  # Currency storage explanation
-```
+├── README.md                           # Project documentation
+
 
 ---
 
@@ -169,47 +158,7 @@ The application runs on `http://localhost:3000`
 | `GET` | `/wallet/:assetId/ledger-history` | Get ledger entries |
 | `GET` | `/wallet/user/:userId/assets` | Get all assets for a user |
 
-### User Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/users` | Create a new user |
-| `GET` | `/users` | Get all users |
-| `GET` | `/users/:id` | Get user by ID |
-| `PATCH` | `/users/:id` | Update user |
-| `DELETE` | `/users/:id` | Delete user |
-
-For detailed request/response examples, see [API_ENDPOINTS.md](./API_ENDPOINTS.md).
-
----
-
-## Testing
-
-### Run Unit Tests
-
-```bash
-npm test
-```
-
-### Run Tests in Watch Mode
-
-```bash
-npm run test:watch
-```
-
-### Run Tests with Coverage
-
-```bash
-npm run test:cov
-```
-
-### Current Test Coverage
-
-The `wallet.service.spec.ts` file contains 13 tests covering:
-- ✅ Wallet funding (4 tests)
-- ✅ Fund transfers (9 tests)
-
----
 
 ## Example Usage
 
@@ -256,41 +205,4 @@ curl -X POST http://localhost:3000/wallet/transfer \
   }'
 ```
 
----
 
-## Development Notes
-
-- **Hot Reload**: Use `npm run start:dev` for automatic restart on file changes
-- **Debugging**: Add `console.log()` or use VS Code debugger
-- **Linting**: Run `npm run lint` to check code style
-- **Formatting**: Run `npm run format` to auto-format code
-
----
-
-## Future Improvements
-
-- [ ] Add database persistence (PostgreSQL/MySQL)
-- [ ] Implement user authentication (JWT)
-- [ ] Add authorization and role-based access control
-- [ ] Implement transaction reversal/refund logic
-- [ ] Add currency conversion for cross-currency transfers
-- [ ] Implement rate limiting and API throttling
-- [ ] Add comprehensive logging and monitoring
-- [ ] Implement pagination for transaction history
-- [ ] Add webhook notifications for transactions
-- [ ] Create admin dashboard for monitoring
-
----
-
-## License
-
-This project is for educational/demonstration purposes.
-
----
-
-## Support
-
-For questions or issues, please refer to:
-- [API Documentation](./API_ENDPOINTS.md)
-- [Currency Storage Guide](./CURRENCY_STORAGE.md)
-- Swagger UI at http://localhost:3000/api (when running)
